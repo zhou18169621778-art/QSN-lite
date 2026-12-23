@@ -200,6 +200,79 @@ object EewRepository {
         return parseCqEewJson(request(CQ_EEW_URL))?.let { listOf(it) } ?: emptyList()
     }
 
+    /**
+     * Pancakes API GlobalQuake 消息（WS action=update 或 HTTP 详情）解析为 Eew。
+     * 位置精度取 quality（误差/台站数汇总为 S/A/B/C/D），烈度取 intensity（MMI）。
+     */
+    fun parsePancakesGq(jsonString: String): Eew? {
+        val root = JSONObject(jsonString)
+        val source = root.optString("source")
+        if (source.isNotBlank() && source != "gq") return null
+        val type = root.optString("type")
+        if (type.isNotBlank() && type != "earthquake") return null
+        val action = root.optString("action")
+        if (action.isNotBlank() && action != "update") return null
+        val payload = root.optJSONObject("payload") ?: return null
+        val eventId = payload.optString("id").ifBlank { root.optString("eventId") }
+        if (eventId.isBlank()) return null
+        val originTime = payload.optLong("originTimeMs", 0L).takeIf { it > 0 }
+            ?: parseIsoInstant(payload.optString("originTimeIso")).takeIf { it > 0 }
+            ?: parseIsoInstant(root.optString("originTime")).takeIf { it > 0 }
+            ?: 0L
+        val reportTime = payload.optLong("lastUpdateMs", 0L).takeIf { it > 0 }
+            ?: root.optLong("timestampMs", 0L).takeIf { it > 0 }
+            ?: parseIsoInstant(root.optString("updatedAt")).takeIf { it > 0 }
+            ?: System.currentTimeMillis()
+        val quality = payload.optJSONObject("quality")
+        val stationCount = payload.optJSONObject("stationCount")
+        val qualityGrade = quality?.let { q ->
+            GqQuality.fromAdvanced(
+                q.optDouble("errOrigin", Double.NaN),
+                q.optDouble("errDepth", Double.NaN),
+                q.optDouble("errNS", Double.NaN),
+                q.optDouble("errEW", Double.NaN),
+                q.optInt("stations", 0)
+            )
+        }.orEmpty()
+        val qualityDetail = quality?.let { q ->
+            val stations = q.optInt("stations", 0)
+            val used = stationCount?.optInt("used", 0)?.takeIf { it > 0 } ?: stations
+            val total = stationCount?.optInt("total", 0)?.takeIf { it > 0 } ?: stations
+            GqQuality.detail(used, total, q.optDouble("pct", 0.0))
+        }.orEmpty()
+        val mmi = payload.optString("intensity").ifBlank { root.optString("maxIntensity") }
+            .takeIf { it.isNotBlank() && it != "-" }.orEmpty()
+        val place = payload.optString("region").ifBlank { root.optString("place") }
+            .ifBlank { "GQ 定位震中" }
+        return Eew(
+            id = "gq_$eventId",
+            source = DataSource.GQ,
+            reportTimeMillis = reportTime,
+            originTimeMillis = originTime,
+            hypocenter = place,
+            latitude = payload.optDouble("latitude", root.optDouble("latitude", 0.0)),
+            longitude = payload.optDouble("longitude", root.optDouble("longitude", 0.0)),
+            magnitude = payload.optDouble("magnitude", root.optDouble("magnitude", 0.0)),
+            depthKm = payload.optDouble("depth", root.optDouble("depthKm", 0.0)),
+            maxIntensity = mmi,
+            isWarn = false,
+            isFinal = false,
+            isCancel = false,
+            reportNum = payload.optInt("revisionId", 0),
+            gqQuality = qualityGrade,
+            gqQualityDetail = qualityDetail
+        )
+    }
+
+    private fun parseIsoInstant(value: String): Long {
+        if (value.isBlank()) return 0L
+        return try {
+            java.time.Instant.parse(value).toEpochMilli()
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
     private fun request(urlString: String): String {
         val connection = URL(urlString).openConnection() as HttpURLConnection
         try {

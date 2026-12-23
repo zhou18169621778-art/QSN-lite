@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.eew.testlite"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.3"
+        versionCode = 6
+        versionName = "1.2.0"
     }
 
     buildTypes {
@@ -45,4 +45,5 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.json:json:20240303")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    testImplementation("junit:junit:4.13.2")
 }

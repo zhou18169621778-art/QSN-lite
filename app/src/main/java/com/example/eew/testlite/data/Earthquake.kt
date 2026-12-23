@@ -77,6 +77,7 @@ data class Earthquake(
             DataSource.INGV -> com.example.eew.testlite.R.string.source_ingv
             DataSource.AFAD -> com.example.eew.testlite.R.string.source_afad
             DataSource.SA -> com.example.eew.testlite.R.string.source_sa
+            DataSource.GQ -> com.example.eew.testlite.R.string.source_gq
         }
     }
 
@@ -100,6 +101,7 @@ data class Earthquake(
             DataSource.INGV -> com.example.eew.testlite.R.string.source_short_ingv
             DataSource.AFAD -> com.example.eew.testlite.R.string.source_short_afad
             DataSource.SA -> com.example.eew.testlite.R.string.source_short_sa
+            DataSource.GQ -> com.example.eew.testlite.R.string.source_short_gq
         }
     }
 
@@ -123,6 +125,7 @@ data class Earthquake(
             DataSource.INGV -> com.example.eew.testlite.R.string.view_on_ingv
             DataSource.AFAD -> com.example.eew.testlite.R.string.view_on_afad
             DataSource.SA -> com.example.eew.testlite.R.string.view_on_sa
+            DataSource.GQ -> com.example.eew.testlite.R.string.view_on_gq
         }
     }
 

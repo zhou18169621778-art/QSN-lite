@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<entry>
+    <title>津波警報・注意報・予報a</title>
+    <id>https://www.data.jma.go.jp/developer/xml/data/20261218130055_0_VTSE41_010000.xml</id>
+    <updated>2026-12-18T13:00:55Z</updated>
+    <author>
+      <name>気象庁</name>
+    </author>
+    <link type="application/xml" href="https://www.data.jma.go.jp/developer/xml/data/20261218130055_0_VTSE41_010000.xml"/>
+    <content type="text">【津波予報】津波予報（若干の海面変動）を発表しました。</content>
+  </entry>
+</feed>

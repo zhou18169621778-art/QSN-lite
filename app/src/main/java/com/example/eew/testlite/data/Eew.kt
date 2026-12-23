@@ -35,7 +35,11 @@ data class Eew(
     val isFinal: Boolean,
     val isCancel: Boolean,
     val reportNum: Int = 0,
-    val method: String = ""
+    val method: String = "",
+    /** GlobalQuake 定位质量 S/A/B/C/D */
+    val gqQuality: String = "",
+    /** GlobalQuake 台站/匹配度摘要 */
+    val gqQualityDetail: String = ""
 ) : Serializable {
 
     fun intensityName(): String {
@@ -58,6 +62,7 @@ data class Eew(
             DataSource.CEA -> com.example.eew.testlite.R.string.source_short_cea
             DataSource.CEA_PR -> com.example.eew.testlite.R.string.source_short_cea_pr
             DataSource.SA -> com.example.eew.testlite.R.string.source_short_sa
+            DataSource.GQ -> com.example.eew.testlite.R.string.source_short_gq
             else -> com.example.eew.testlite.R.string.source_short_wolfx
         }
     }

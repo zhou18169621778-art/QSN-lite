@@ -72,6 +72,10 @@ class EewService : Service() {
         private const val KEY_CEA_PR_ENABLED = "cea_pr_enabled"
         private const val KEY_CWA_ENABLED = "cwa_eew_enabled"
         private const val KEY_SA_ENABLED = "sa_eew_enabled"
+        private const val KEY_GQ_ENABLED = "gq_eew_enabled"
+        private const val KEY_GQ_MAG_THRESHOLD = "gq_eew_mag_threshold"
+        private const val DEFAULT_GQ_MAG_THRESHOLD = 3.0f
+        private const val KEY_SEEN_GQ = "seen_gq"
         private const val KEY_WARN_ONLY = "warn_only"
         private const val KEY_WEATHER_ENABLED = "weather_enabled"
         const val EXTRA_STOP = "extra_stop"
@@ -101,6 +105,7 @@ class EewService : Service() {
                 DataSource.CEA_PR -> KEY_CEA_PR_ENABLED
                 DataSource.CWA -> KEY_CWA_ENABLED
                 DataSource.SA -> KEY_SA_ENABLED
+                DataSource.GQ -> KEY_GQ_ENABLED
                 else -> KEY_CENC_ENABLED
             }
             return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -138,6 +143,16 @@ class EewService : Service() {
                 .edit().putFloat(KEY_QUAKE_NOTIFY_MAG, mag).apply()
         }
 
+        /** GlobalQuake 独立震级阈值, 与地震情报通知阈值不共用 */
+        fun gqMagThreshold(context: Context): Float =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getFloat(KEY_GQ_MAG_THRESHOLD, DEFAULT_GQ_MAG_THRESHOLD)
+
+        fun setGqMagThreshold(context: Context, mag: Float) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putFloat(KEY_GQ_MAG_THRESHOLD, mag).apply()
+        }
+
         fun setServiceEnabled(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_SERVICE_ENABLED, enabled).apply()
@@ -150,6 +165,7 @@ class EewService : Service() {
                 DataSource.CEA_PR -> KEY_CEA_PR_ENABLED
                 DataSource.CWA -> KEY_CWA_ENABLED
                 DataSource.SA -> KEY_SA_ENABLED
+                DataSource.GQ -> KEY_GQ_ENABLED
                 else -> KEY_CENC_ENABLED
             }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -263,6 +279,7 @@ class EewService : Service() {
     private var backgroundDataJob: Job? = null
     private var weatherPollJob: Job? = null
     private var webSocketClient: EewWebSocketClient? = null
+    private var gqClient: PancakesGqClient? = null
 
     /** 最近已通知的预警，用于同一事件经 Wolfx / Jian 不同上游重复推送时去重 */
     private val recentAlerts = java.util.concurrent.CopyOnWriteArrayList<Eew>()
@@ -273,12 +290,16 @@ class EewService : Service() {
     @Volatile
     private var cencConnected = false
 
+    @Volatile
+    private var gqConnected = false
+
     override fun onCreate() {
         super.onCreate()
         isRunning = true
         createChannel()
         startForeground(NOTIFICATION_ID, buildForegroundNotification())
         startWebSocket()
+        startGqClient()
         startPolling()
         startBackgroundDataRefresh()
         startWeatherPolling()
@@ -308,6 +329,8 @@ class EewService : Service() {
         weatherPollJob?.cancel()
         webSocketClient?.close()
         webSocketClient = null
+        gqClient?.close()
+        gqClient = null
         JianAllFeed.eewListener = null
         JianAllFeed.release()
         scope.cancel()
@@ -359,9 +382,38 @@ class EewService : Service() {
         val text = buildString {
             append("JMA 预警 ").append(if (jmaConnected) "已连接" else "未连接")
             append(" · CEA 预警 ").append(if (cencConnected) "已连接" else "未连接")
+            append(" · GQ 预警 ").append(if (gqConnected) "已连接" else "未连接")
         }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID, buildForegroundNotification(text))
+    }
+
+    private fun startGqClient() {
+        gqClient?.close()
+        gqConnected = false
+        gqClient = PancakesGqClient(
+            onEew = { eew ->
+                if (eew.magnitude >= gqMagThreshold(this)) {
+                    updateLatestEew(eew)
+                    checkAndNotify(eew)
+                }
+            },
+            onRemoved = { id -> removeActiveEew(id) },
+            onConnectionStateChanged = { connected ->
+                gqConnected = connected
+                updateForegroundNotification()
+            }
+        ).also { it.start() }
+    }
+
+    private fun removeActiveEew(id: String) {
+        synchronized(activeEewsLock) {
+            recentEews.entries.removeAll { it.value.id == id }
+        }
+        persistActiveEews(this)
+        if (latestEew?.id == id && latestEew?.source == DataSource.GQ) {
+            updateLatestEew(null)
+        }
     }
 
     private fun startPolling() {
@@ -583,6 +635,7 @@ class EewService : Service() {
         val key = when (eew.source) {
             DataSource.WOLFX_JMA -> KEY_SEEN_JMA
             DataSource.CWA -> KEY_SEEN_CWA
+            DataSource.GQ -> KEY_SEEN_GQ
             else -> KEY_SEEN_CENC
         }
         val seenId = if (eew.reportNum > 0) eew.id + "#" + eew.reportNum else eew.id
@@ -612,14 +665,15 @@ class EewService : Service() {
     }
 
     private fun sendAlertNotification(eew: Eew) {
+        val isGq = eew.source == DataSource.GQ
         val title = buildString {
             append(
                 when {
                     eew.isWarn -> "⚠ 紧急地震速报（警报）"
-                    else -> "地震速报"
+                    else -> if (isGq) "地震预警" else "地震速报"
                 }
             )
-            if (eew.reportNum > 0) append("·第").append(eew.reportNum).append("报")
+            if (!isGq && eew.reportNum > 0) append("·第").append(eew.reportNum).append("报")
             if (eew.isFinal) append("·最终")
         }
         val sourceName = getString(eew.sourceShortLabelRes())
@@ -628,7 +682,10 @@ class EewService : Service() {
             if (eew.method.isNotBlank()) append(" ").append(eew.method)
             append(" ").append(eew.hypocenter.ifBlank { "位置未定" })
                 .append(" M").append(String.format(Locale.US, "%.1f", eew.displayMagnitude()))
-            if (eew.hasIntensity()) {
+            if (isGq) {
+                if (eew.gqQuality.isNotBlank()) append(" 质量").append(eew.gqQuality)
+                if (eew.hasIntensity()) append(" MMI ").append(eew.maxIntensity)
+            } else if (eew.hasIntensity()) {
                 append(" ").append(eew.intensityName()).append(eew.maxIntensity)
             }
         }

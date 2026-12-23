@@ -93,6 +93,7 @@ class SourcePanelActivity : AppCompatActivity() {
         val eewCeaPrSwitch = findViewById<SwitchCompat>(R.id.eewCeaPrSwitch)
         val eewCwaSwitch = findViewById<SwitchCompat>(R.id.eewCwaSwitch)
         val eewSaSwitch = findViewById<SwitchCompat>(R.id.eewSaSwitch)
+        val eewGqSwitch = findViewById<SwitchCompat>(R.id.eewGqSwitch)
 
         serviceSwitch.isChecked = EewService.isServiceEnabled(this)
         warnOnlySwitch.isChecked = EewService.isWarnOnly(this)
@@ -103,6 +104,7 @@ class SourcePanelActivity : AppCompatActivity() {
         eewCeaPrSwitch.isChecked = EewService.isSourceEnabled(this, DataSource.CEA_PR)
         eewCwaSwitch.isChecked = EewService.isSourceEnabled(this, DataSource.CWA)
         eewSaSwitch.isChecked = EewService.isSourceEnabled(this, DataSource.SA)
+        eewGqSwitch.isChecked = EewService.isSourceEnabled(this, DataSource.GQ)
 
         serviceSwitch.setOnCheckedChangeListener { _, checked ->
             EewService.setServiceEnabled(this, checked)
@@ -127,6 +129,9 @@ class SourcePanelActivity : AppCompatActivity() {
         eewSaSwitch.setOnCheckedChangeListener { _, checked ->
             EewService.setSourceEnabled(this, DataSource.SA, checked)
         }
+        eewGqSwitch.setOnCheckedChangeListener { _, checked ->
+            EewService.setSourceEnabled(this, DataSource.GQ, checked)
+        }
         warnOnlySwitch.setOnCheckedChangeListener { _, checked ->
             EewService.setWarnOnly(this, checked)
         }
@@ -137,6 +142,7 @@ class SourcePanelActivity : AppCompatActivity() {
             EewService.setQuakeNotifyEnabled(this, checked)
         }
         initQuakeNotifyMag()
+        initGqMagThreshold()
     }
 
     private fun initQuakeNotifyMag() {
@@ -162,6 +168,34 @@ class SourcePanelActivity : AppCompatActivity() {
                 dialog.dismiss()
                 EewService.setQuakeNotifyMag(this, options[which])
                 refreshQuakeNotifyMagText(magValue)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun initGqMagThreshold() {
+        val magValue = findViewById<TextView>(R.id.gqMagThresholdValue)
+        refreshGqMagThresholdText(magValue)
+        findViewById<View>(R.id.gqMagThresholdRow).setOnClickListener {
+            showGqMagThresholdDialog(magValue)
+        }
+    }
+
+    private fun refreshGqMagThresholdText(magValue: TextView) {
+        magValue.text = "≥ M" + String.format(Locale.US, "%.1f", EewService.gqMagThreshold(this))
+    }
+
+    private fun showGqMagThresholdDialog(magValue: TextView) {
+        val options = listOf(2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 4.5f, 5.0f, 5.5f, 6.0f, 6.5f, 7.0f)
+        val labels = options.map { "≥ M" + String.format(Locale.US, "%.1f", it) }.toTypedArray()
+        val current = EewService.gqMagThreshold(this)
+        val selected = options.indexOfFirst { it >= current }.takeIf { it >= 0 } ?: 0
+        AlertDialog.Builder(this)
+            .setTitle(R.string.gq_mag_threshold_title)
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                dialog.dismiss()
+                EewService.setGqMagThreshold(this, options[which])
+                refreshGqMagThresholdText(magValue)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -484,7 +518,9 @@ class SourcePanelActivity : AppCompatActivity() {
         statusList.addView(statusRow("HKO 香港天文台", null))
         statusList.addView(statusRow("BMKG 印度尼西亚气象局", null))
         statusList.addView(statusRow("JMA 日本气象厅", null))
+        statusList.addView(statusRow(getString(R.string.source_tsunami_jma), null))
         statusList.addView(statusRow("J-RISQ 地震速報", null))
+        statusList.addView(statusRow(getString(R.string.source_gq_pancakes), null))
         statusList.addView(statusRow("Wolfx CWA 预警", null))
         statusList.addView(statusRow("Wolfx CEA-PR 预警", null))
         statusSummary.text = getString(R.string.status_loading)
@@ -510,7 +546,19 @@ class SourcePanelActivity : AppCompatActivity() {
             tasks.add(async { pingBuiltin("HKO 香港天文台") { sourceFetchStatus(4) } })
             tasks.add(async { pingBuiltin("BMKG 印度尼西亚气象局") { sourceFetchStatus(5) } })
             tasks.add(async { pingBuiltin("JMA 日本气象厅") { sourceFetchStatus(6) } })
+            tasks.add(async {
+                pingBuiltin(getString(R.string.source_tsunami_jma)) {
+                    runCatching {
+                        httpGet("https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml")
+                    }
+                }
+            })
             tasks.add(async { pingBuiltin("J-RISQ 地震速報") { sourceFetchStatus(8) } })
+            tasks.add(async {
+                pingBuiltin(getString(R.string.source_gq_pancakes)) {
+                    runCatching { httpGet("https://api.aloys23.link/api/v1/alert/quake/gq") }
+                }
+            })
             tasks.add(async {
                 pingBuiltin("Wolfx CWA 预警") {
                     runCatching {

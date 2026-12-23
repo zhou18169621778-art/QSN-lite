@@ -30,6 +30,8 @@ import com.example.eew.testlite.data.DataSource
 import com.example.eew.testlite.data.Earthquake
 import com.example.eew.testlite.data.Eew
 import com.example.eew.testlite.data.MomentTensorStore
+import com.example.eew.testlite.data.Tsunami
+import com.example.eew.testlite.data.TsunamiGrade
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,6 +48,11 @@ sealed class EarthquakeListItem {
         override val timeMillis: Long
             get() = eew.originTimeMillis.takeIf { it > 0 } ?: eew.reportTimeMillis
     }
+
+    data class TsunamiAlert(val tsunami: Tsunami) : EarthquakeListItem() {
+        override val timeMillis: Long
+            get() = tsunami.issueTimeMillis
+    }
 }
 
 class EarthquakeAdapter(
@@ -54,6 +61,7 @@ class EarthquakeAdapter(
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     var onEewClick: ((Eew) -> Unit)? = null
+    var onTsunamiClick: ((Tsunami) -> Unit)? = null
 
     fun updateData(newItems: List<EarthquakeListItem>) {
         items = newItems
@@ -79,24 +87,76 @@ class EarthquakeAdapter(
         val sourceText: TextView = view.findViewById(R.id.eewSource)
     }
 
+    class TsunamiViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val gradeBox: View = view.findViewById(R.id.tsunamiGradeBox)
+        val gradeText: TextView = view.findViewById(R.id.tsunamiGradeText)
+        val title: TextView = view.findViewById(R.id.tsunamiCardTitle)
+        val areas: TextView = view.findViewById(R.id.tsunamiCardAreas)
+        val time: TextView = view.findViewById(R.id.tsunamiCardTime)
+        val source: TextView = view.findViewById(R.id.tsunamiCardSource)
+    }
+
     override fun getItemViewType(position: Int): Int {
-        return if (items[position] is EarthquakeListItem.EewAlert) TYPE_EEW else TYPE_QUAKE
+        return when (items[position]) {
+            is EarthquakeListItem.EewAlert -> TYPE_EEW
+            is EarthquakeListItem.TsunamiAlert -> TYPE_TSUNAMI
+            is EarthquakeListItem.Quake -> TYPE_QUAKE
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_EEW) {
-            EewViewHolder(inflater.inflate(R.layout.item_eew, parent, false))
-        } else {
-            ViewHolder(inflater.inflate(R.layout.item_earthquake, parent, false))
+        return when (viewType) {
+            TYPE_EEW -> EewViewHolder(inflater.inflate(R.layout.item_eew, parent, false))
+            TYPE_TSUNAMI -> TsunamiViewHolder(inflater.inflate(R.layout.item_tsunami, parent, false))
+            else -> ViewHolder(inflater.inflate(R.layout.item_earthquake, parent, false))
         }
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (val item = items[position]) {
             is EarthquakeListItem.EewAlert -> bindEew(holder as EewViewHolder, item.eew)
+            is EarthquakeListItem.TsunamiAlert -> bindTsunami(holder as TsunamiViewHolder, item.tsunami)
             is EarthquakeListItem.Quake -> bindQuake(holder as ViewHolder, item.earthquake)
         }
+    }
+
+    private fun bindTsunami(holder: TsunamiViewHolder, tsunami: Tsunami) {
+        val color = if (tsunami.cancelled) 0xFF757575.toInt() else when (tsunami.topGrade) {
+            TsunamiGrade.MAJOR_WARNING -> 0xFFC2185B.toInt()
+            TsunamiGrade.WARNING -> 0xFFC62828.toInt()
+            TsunamiGrade.WATCH -> 0xFFF9A825.toInt()
+            TsunamiGrade.UNKNOWN -> 0xFF1565C0.toInt()
+        }
+        holder.gradeBox.backgroundTintList = ColorStateList.valueOf(color)
+        holder.gradeText.text = tsunami.gradeShort()
+        holder.title.text = if (tsunami.cancelled) {
+            tsunami.title.ifBlank { tsunami.gradeLabel() }
+        } else if (tsunami.areas.isNotEmpty()) {
+            tsunami.gradeLabel()
+        } else {
+            tsunami.title.ifBlank { tsunami.gradeLabel() }
+        }
+        holder.areas.text = if (tsunami.areas.isNotEmpty()) {
+            tsunami.areas.take(3).joinToString("、") { area ->
+                area.name + if (area.maxHeightDesc.isNotBlank()) " " + area.maxHeightDesc else ""
+            }
+        } else {
+            tsunami.summary.take(80)
+        }
+        holder.time.text = buildString {
+            append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                .format(Date(tsunami.issueTimeMillis)))
+            append(" 发布")
+            if (tsunami.validUntilMillis > 0) {
+                append(" · ")
+                append(if (tsunami.cancelled) "解除 " else "有效期至 ")
+                append(SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                    .format(Date(tsunami.validUntilMillis)))
+            }
+        }
+        holder.source.text = "JMA"
+        holder.itemView.setOnClickListener { onTsunamiClick?.invoke(tsunami) }
     }
 
     private fun bindEew(holder: EewViewHolder, e: Eew) {
@@ -111,8 +171,16 @@ class EarthquakeAdapter(
             if (e.isFinal) append("·最终")
         }
         holder.placeText.text = e.hypocenter
-        holder.timeText.text = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
-            .format(Date(e.reportTimeMillis)) + " 发布"
+        val timeText = buildString {
+            append(SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+                .format(Date(e.reportTimeMillis)))
+            append(" 发布")
+            if (e.source == DataSource.GQ) {
+                if (e.hasIntensity()) append(" · MMI ").append(e.maxIntensity)
+                if (e.gqQuality.isNotBlank()) append(" · 质量 ").append(e.gqQuality)
+            }
+        }
+        holder.timeText.text = timeText
         holder.sourceText.text =
             holder.itemView.context.getString(e.sourceShortLabelRes())
         holder.itemView.setOnClickListener { onEewClick?.invoke(e) }
@@ -151,5 +219,6 @@ class EarthquakeAdapter(
     companion object {
         private const val TYPE_EEW = 0
         private const val TYPE_QUAKE = 1
+        private const val TYPE_TSUNAMI = 2
     }
 }

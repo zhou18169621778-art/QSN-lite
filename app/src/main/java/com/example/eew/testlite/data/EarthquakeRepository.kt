@@ -50,6 +50,7 @@ enum class DataSource(val labelRes: Int) {
     INGV(com.example.eew.testlite.R.string.source_ingv),
     AFAD(com.example.eew.testlite.R.string.source_afad),
     SA(com.example.eew.testlite.R.string.source_sa),
+    GQ(com.example.eew.testlite.R.string.source_gq),
 }
 
 object EarthquakeRepository {

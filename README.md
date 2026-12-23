@@ -6,7 +6,7 @@ QSN-lite 是一款轻量级 Android 地震监测与地震预警应用。应用�
 - 最低系统版本：Android 7.0（API 24）
 - 目标系统版本：Android 15（API 35）
 - 开发语言：Kotlin（原生 View + XML 布局）
-- 当前版本：1.1.3（versionCode 5）
+- 当前版本：1.2.0（versionCode 6）
 
 ## 功能说明
 
@@ -45,6 +45,7 @@ QSN-lite 是一款轻量级 Android 地震监测与地震预警应用。应用�
 - 福建省预警（HTTP 轮询）
 - 重庆市预警（HTTP 轮询）
 - Jian 聚合通道：CEA / CEA-PR / CWA-EEW / ShakeAlert（WebSocket 实时推送，需配置聚合源凭证，与 Wolfx 通道跨上游去重）
+- GlobalQuake 预警：经 Pancakes API（`wss://api.aloys23.link/api/v1/alert/ws/quake/gq`）WebSocket 实时接收，展示定位质量（S/A/B/C/D，由定位误差与台站数汇总）与 MMI 烈度；GlobalQuake 震级阈值独立设置，不与地震情报阈值共用。数据来源于 Pancakes API，接口文档：https://wiki.aloys23.link/wiki/PancakesAPI/gq
 
 收到预警后按用户设置弹出通知。预警接收设置支持按源独立开关（JMA / CENC / CEA / CEA-PR / CWA）、仅接收警报（速报不打扰）、地震情报通知及震级阈值（M3 / M4 / M5 / M6 可选）。
 
@@ -74,7 +75,7 @@ JMA 预警详情页展示震中、震级、最大震度、发震时间、发布�
 
 ## 数据来源与致谢
 
-地震预警与部分地震列表数据由 [Wolfx 开放 API](https://wolfx.jp/zh/docs/open-api) 提供，地震列表另聚合 USGS、EMSC、HKO、BMKG、JMA、J-RISQ 等机构公开数据，EMSC CMT 来自 EMSC MTWS，天气预警来自中央气象台，地图瓦片来自高德地图。感谢上述机构与项目提供公开数据服务。
+地震预警与部分地震列表数据由 [Wolfx 开放 API](https://wolfx.jp/zh/docs/open-api) 提供，地震列表另聚合 USGS、EMSC、HKO、BMKG、JMA、J-RISQ 等机构公开数据，EMSC CMT 来自 EMSC MTWS，天气预警来自中央气象台，地图瓦片来自高德地图。GlobalQuake 预警数据来源于 Pancakes API，接口文档见 <https://wiki.aloys23.link/wiki/PancakesAPI/gq>。感谢上述机构与项目提供公开数据服务。
 
 ## 构建方法
 
@@ -147,6 +148,13 @@ app/src/main/
 ```
 
 ## 更新日志
+
+### 1.2.0（2026-12-23）
+
+- 新增 JMA 海啸情报（VTSE）：聚合源列表展示海啸卡片（有威胁报文置顶）、预报区域与波高/到达时间详情，按有效期到期自动解除，支持解除/取消报；控制面板新增连接检测。
+- 新增 GlobalQuake 预警（Pancakes API WebSocket）：展示定位质量（S/A/B/C/D）与 MMI 烈度，支持独立开关与独立震级阈值（默认 M3.0，不与地震情报阈值共用）。
+- 移除主页顶部预警横幅，预警改由列表卡片与系统通知展示。
+- 版本号更新为 1.2.0（versionCode 6）。
 
 ### 1.1.3（2026-11-05）
 

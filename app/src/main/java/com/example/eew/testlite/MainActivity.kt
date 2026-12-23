@@ -35,6 +35,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.lifecycle.lifecycleScope
 import com.example.eew.testlite.data.AppUpdate
+import com.example.eew.testlite.data.DataSource
 import com.example.eew.testlite.data.Earthquake
 import com.example.eew.testlite.data.EarthquakeCache
 import com.example.eew.testlite.data.EarthquakeRepository
@@ -42,6 +43,10 @@ import com.example.eew.testlite.data.Eew
 import com.example.eew.testlite.data.JianAllFeed
 import com.example.eew.testlite.data.MomentTensorStore
 import com.example.eew.testlite.data.Settings
+import com.example.eew.testlite.data.Tsunami
+import com.example.eew.testlite.data.TsunamiGrade
+import com.example.eew.testlite.data.TsunamiRepository
+import com.example.eew.testlite.data.TsunamiStore
 import com.example.eew.testlite.data.UpdateRepository
 import com.example.eew.testlite.service.EewService
 import com.example.eew.testlite.service.UpdateNotifier
@@ -50,12 +55,15 @@ import com.example.eew.testlite.ui.EarthquakeAdapter
 import com.example.eew.testlite.ui.EarthquakeListItem
 import com.example.eew.testlite.ui.EewDetailActivity
 import com.example.eew.testlite.ui.SourcePanelActivity
+import com.example.eew.testlite.ui.TsunamiDetailActivity
 import com.example.eew.testlite.ui.WeatherAlertActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
@@ -69,10 +77,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusLayout: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var toolbar: Toolbar
-    private lateinit var warningBanner: View
-    private lateinit var warningTitle: TextView
-    private lateinit var warningText: TextView
-    private lateinit var warningClose: View
     private lateinit var updateBanner: View
     private lateinit var updateTitle: TextView
     private lateinit var updateText: TextView
@@ -81,7 +85,9 @@ class MainActivity : AppCompatActivity() {
     private var latestUpdate: AppUpdate? = null
     private var loadJob: Job? = null
     private var autoRefreshJob: Job? = null
+    private var tsunamiExpireJob: Job? = null
     private var lastQuakes: List<Earthquake> = emptyList()
+    private var tsunamis: List<Tsunami> = emptyList()
 
     private val notificationPermissionRequest = 1001
 
@@ -95,10 +101,6 @@ class MainActivity : AppCompatActivity() {
         swipeRefresh = findViewById(R.id.swipeRefresh)
         statusLayout = findViewById(R.id.statusLayout)
         statusText = findViewById(R.id.statusText)
-        warningBanner = findViewById(R.id.warningBanner)
-        warningTitle = findViewById(R.id.warningTitle)
-        warningText = findViewById(R.id.warningText)
-        warningClose = findViewById(R.id.warningClose)
         updateBanner = findViewById(R.id.updateBanner)
         updateTitle = findViewById(R.id.updateTitle)
         updateText = findViewById(R.id.updateText)
@@ -107,14 +109,6 @@ class MainActivity : AppCompatActivity() {
 
         recyclerView.layoutManager = LinearLayoutManager(this)
         swipeRefresh.setOnRefreshListener { loadData(isRefresh = true) }
-        warningBanner.setOnClickListener {
-            if (EewService.latestEew != null) {
-                loadData(isRefresh = true)
-            }
-        }
-        warningClose.setOnClickListener {
-            dismissWarningBanner()
-        }
         updateBanner.setOnClickListener { openUpdatePage() }
         updateAction.setOnClickListener { openUpdatePage() }
         updateClose.setOnClickListener { dismissUpdateBanner() }
@@ -125,7 +119,6 @@ class MainActivity : AppCompatActivity() {
             EewService.start(this)
             EewService.loadLatestEew(this)
         }
-        refreshWarningBanner()
         showCachedUpdateBanner()
 
         loadData(isRefresh = false)
@@ -133,7 +126,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshWarningBanner()
         showCachedUpdateBanner()
         checkForUpdate()
         loadJob?.cancel()
@@ -197,7 +189,6 @@ class MainActivity : AppCompatActivity() {
         autoRefreshJob = lifecycleScope.launch {
             while (true) {
                 delay(Settings.frontIntervalMs(this@MainActivity))
-                refreshWarningBanner()
                 loadData(isRefresh = true)
             }
         }
@@ -219,47 +210,6 @@ class MainActivity : AppCompatActivity() {
                     notificationPermissionRequest
                 )
             }
-        }
-    }
-
-    private fun refreshWarningBanner() {
-        val eew = EewService.latestEew
-        if (eew == null || !EewService.isRecent(eew)) {
-            warningBanner.visibility = View.GONE
-            return
-        }
-        val prefs = getSharedPreferences("banner_prefs", MODE_PRIVATE)
-        if (prefs.getString("dismissed_eew", null) == eew.id) {
-            warningBanner.visibility = View.GONE
-            return
-        }
-        warningBanner.visibility = View.VISIBLE
-        warningTitle.text = if (eew.isWarn) {
-            getString(R.string.latest_warning) + "（警报）"
-        } else {
-            getString(R.string.latest_warning)
-        }
-        val sourceName = getString(eew.sourceShortLabelRes())
-        val time = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-            .format(Date(eew.originTimeMillis))
-        warningText.text = "$sourceName · ${eew.hypocenter.ifBlank { "位置未定" }}" +
-            (if (eew.method.isNotBlank()) " · ${eew.method}" else "") +
-            " · M" + String.format(Locale.US, "%.1f", eew.displayMagnitude()) +
-            if (eew.hasIntensity()) {
-                " · ${eew.intensityName()}${eew.maxIntensity}"
-            } else {
-                ""
-            } + " · $time"
-    }
-
-    private fun dismissWarningBanner() {
-        warningBanner.visibility = View.GONE
-        val eew = EewService.latestEew
-        if (eew != null) {
-            getSharedPreferences("banner_prefs", MODE_PRIVATE)
-                .edit()
-                .putString("dismissed_eew", eew.id)
-                .apply()
         }
     }
 
@@ -329,6 +279,8 @@ class MainActivity : AppCompatActivity() {
         loadJob?.cancel()
         loadJob = lifecycleScope.launch {
             val cached = withContext(Dispatchers.IO) {
+                TsunamiStore.load(applicationContext)
+                tsunamis = TsunamiRepository.expireItems(TsunamiStore.list())
                 EarthquakeCache.load(applicationContext)
             }
             if (cached.isNotEmpty()) {
@@ -338,15 +290,28 @@ class MainActivity : AppCompatActivity() {
                 showLoading()
             }
             try {
-                val earthquakes = withContext(Dispatchers.IO) {
-                    withTimeout(30000) {
-                        EarthquakeRepository.fetchRecentEarthquakes(applicationContext)
+                val (earthquakes, freshTsunamis) = withContext(Dispatchers.IO) {
+                    supervisorScope {
+                        val quakesDeferred = async {
+                            withTimeout(30000) {
+                                EarthquakeRepository.fetchRecentEarthquakes(applicationContext)
+                            }
+                        }
+                        val tsunamiDeferred = async {
+                            runCatching {
+                                withTimeout(20000) { TsunamiRepository.fetchLatest(tsunamis) }
+                            }.getOrNull()
+                        }
+                        quakesDeferred.await() to tsunamiDeferred.await()
                     }
                 }
                 if (isActive) {
+                    if (freshTsunamis != null) tsunamis = freshTsunamis
                     lastQuakes = earthquakes
                     withContext(Dispatchers.IO) {
                         EarthquakeCache.save(applicationContext, earthquakes)
+                        TsunamiStore.set(tsunamis)
+                        TsunamiStore.save(applicationContext)
                     }
                     showContent(earthquakes)
                 }
@@ -368,7 +333,9 @@ class MainActivity : AppCompatActivity() {
         statusLayout.visibility = View.GONE
         val updateTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         toolbar.subtitle = getString(R.string.last_update, updateTime)
-        val items = mergeEew(earthquakes)
+        tsunamis = TsunamiRepository.expireItems(tsunamis)
+        val items = mergeItems(earthquakes)
+        scheduleTsunamiExpiry(earthquakes)
         if (items.isEmpty()) {
             recyclerView.visibility = View.GONE
             statusLayout.visibility = View.VISIBLE
@@ -392,24 +359,58 @@ class MainActivity : AppCompatActivity() {
                             .putExtra(EewDetailActivity.EXTRA_EEW, eew)
                     )
                 }
+                adapter.onTsunamiClick = { tsunami ->
+                    startActivity(
+                        Intent(this, TsunamiDetailActivity::class.java)
+                            .putExtra(TsunamiDetailActivity.EXTRA_TSUNAMI, tsunami)
+                    )
+                }
                 recyclerView.adapter = adapter
             }
         }
     }
 
-    private fun mergeEew(earthquakes: List<Earthquake>): List<EarthquakeListItem> {
+    private fun mergeItems(earthquakes: List<Earthquake>): List<EarthquakeListItem> {
         val active = EewService.activeEews
             .filter { EewService.isRecent(it) && !it.isCancel }
-        if (active.isEmpty()) {
-            return earthquakes.map { EarthquakeListItem.Quake(it) }
+        val unmatched = if (active.isEmpty()) {
+            emptyList()
+        } else {
+            active.filter { eew ->
+                // GlobalQuake 无对应目录条目, 不被其他源的同一地震记录隐藏
+                eew.source == DataSource.GQ ||
+                    earthquakes.none { quake -> isOfficialMatch(eew, quake) }
+            }
         }
-        val unmatched = active.filter { eew ->
-            earthquakes.none { quake -> isOfficialMatch(eew, quake) }
-        }
-        return buildList {
+        val displayTsunami = tsunamis
+            .filter { it.areas.isNotEmpty() || it.title.isNotBlank() || it.summary.isNotBlank() }
+            .distinctBy { it.id }
+        val rest = buildList {
             unmatched.forEach { add(EarthquakeListItem.EewAlert(it)) }
             earthquakes.forEach { add(EarthquakeListItem.Quake(it)) }
+            displayTsunami.filterNot { isTsunamiThreat(it) }
+                .forEach { add(EarthquakeListItem.TsunamiAlert(it)) }
         }.sortedByDescending { it.timeMillis }
+        val pinned = displayTsunami.filter { isTsunamiThreat(it) }
+            .map { EarthquakeListItem.TsunamiAlert(it) }
+        return pinned + rest
+    }
+
+    /** 有威胁的海啸（警报/注意报）才置顶；无威胁情报只出普通卡片。 */
+    private fun isTsunamiThreat(tsunami: Tsunami): Boolean {
+        return !tsunami.cancelled && tsunami.topGrade != TsunamiGrade.UNKNOWN
+    }
+
+    private fun scheduleTsunamiExpiry(earthquakes: List<Earthquake>) {
+        tsunamiExpireJob?.cancel()
+        val now = System.currentTimeMillis()
+        val next = tsunamis
+            .filter { !it.cancelled && it.validUntilMillis > now }
+            .minOfOrNull { it.validUntilMillis } ?: return
+        tsunamiExpireJob = lifecycleScope.launch {
+            delay((next - now).coerceAtLeast(100L) + 500L)
+            if (!isDestroyed && !isFinishing) showContent(earthquakes)
+        }
     }
 
     private fun isOfficialMatch(eew: Eew, quake: Earthquake): Boolean {
@@ -433,6 +434,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         loadJob?.cancel()
+        tsunamiExpireJob?.cancel()
         super.onDestroy()
     }
 }

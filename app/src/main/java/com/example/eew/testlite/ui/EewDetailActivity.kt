@@ -28,7 +28,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.example.eew.testlite.R
+import com.example.eew.testlite.data.DataSource
 import com.example.eew.testlite.data.Eew
+import com.example.eew.testlite.data.GqQuality
 import com.google.android.material.card.MaterialCardView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,11 +54,12 @@ class EewDetailActivity : AppCompatActivity() {
         }
 
         val sourceName = getString(eew.sourceShortLabelRes())
+        val isGq = eew.source == DataSource.GQ
         findViewById<TextView>(R.id.eewBadge).apply {
-            text = if (eew.isWarn) {
-                "⚠ " + getString(R.string.eew_warning_label) + " · " + sourceName
-            } else {
-                getString(R.string.eew_report_label) + " · " + sourceName
+            text = when {
+                isGq -> getString(R.string.eew_generic_label) + " · " + sourceName
+                eew.isWarn -> "⚠ " + getString(R.string.eew_warning_label) + " · " + sourceName
+                else -> getString(R.string.eew_report_label) + " · " + sourceName
             }
         }
         findViewById<TextView>(R.id.eewPlace).text = eew.hypocenter.ifBlank { getString(R.string.eew_unknown) }
@@ -66,9 +69,11 @@ class EewDetailActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.eewMagnitude).text =
             String.format(Locale.US, "M%.1f", eew.displayMagnitude())
 
+        findViewById<TextView>(R.id.eewIntensityLabel).text =
+            if (isGq) getString(R.string.gq_mmi_intensity) else getString(R.string.eew_intensity)
         findViewById<TextView>(R.id.eewIntensity).text =
             if (eew.hasIntensity()) {
-                "最大${eew.intensityName()}: " + eew.maxIntensity
+                if (isGq) eew.maxIntensity else "最大${eew.intensityName()}: " + eew.maxIntensity
             } else {
                 getString(R.string.eew_unknown)
             }
@@ -78,8 +83,22 @@ class EewDetailActivity : AppCompatActivity() {
             eew.hypocenter.ifBlank { getString(R.string.eew_unknown) })
         addInfoRow(container, getString(R.string.eew_magnitude),
             String.format(Locale.US, "M%.1f", eew.displayMagnitude()))
-        addInfoRow(container, "最大" + eew.intensityName(),
-            if (eew.hasIntensity()) eew.maxIntensity else getString(R.string.eew_unknown))
+        if (isGq) {
+            addInfoRow(container, getString(R.string.gq_mmi_intensity),
+                if (eew.hasIntensity()) eew.maxIntensity else getString(R.string.eew_unknown))
+            addInfoRow(
+                container,
+                getString(R.string.gq_quality),
+                eew.gqQuality.ifBlank { getString(R.string.eew_unknown) },
+                if (eew.gqQuality.isNotBlank()) GqQuality.color(eew.gqQuality) else null
+            )
+            if (eew.gqQualityDetail.isNotBlank()) {
+                addInfoRow(container, getString(R.string.gq_quality_detail), eew.gqQualityDetail)
+            }
+        } else {
+            addInfoRow(container, "最大" + eew.intensityName(),
+                if (eew.hasIntensity()) eew.maxIntensity else getString(R.string.eew_unknown))
+        }
         addInfoRow(container, getString(R.string.eew_depth),
             String.format(Locale.US, "%.1f km", eew.depthKm))
         addInfoRow(container, getString(R.string.eew_coordinates),
@@ -106,7 +125,12 @@ class EewDetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun addInfoRow(container: LinearLayout, label: String, value: String) {
+    private fun addInfoRow(
+        container: LinearLayout,
+        label: String,
+        value: String,
+        valueColor: Int? = null
+    ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -123,7 +147,7 @@ class EewDetailActivity : AppCompatActivity() {
             text = value
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(getColor(R.color.on_surface))
+            setTextColor(valueColor ?: getColor(R.color.on_surface))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
